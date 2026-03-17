@@ -1,0 +1,219 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "HookToolInputLocalShellWire": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "justification": {
+          "default": null,
+          "type": "string"
+        },
+        "prefixRule": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sandboxPermissions": {
+          "default": null,
+          "type": "string"
+        },
+        "timeoutMs": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "workdir": {
+          "default": null,
+          "type": "string"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
+    },
+    "HookToolInputWire": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "arguments": {
+              "type": "string"
+            },
+            "inputType": {
+              "enum": [
+                "function"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "arguments",
+            "inputType"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "input": {
+              "type": "string"
+            },
+            "inputType": {
+              "enum": [
+                "custom"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "input",
+            "inputType"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "inputType": {
+              "enum": [
+                "localShell"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/HookToolInputLocalShellWire"
+            }
+          },
+          "required": [
+            "inputType",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "arguments": {
+              "type": "string"
+            },
+            "inputType": {
+              "enum": [
+                "mcp"
+              ],
+              "type": "string"
+            },
+            "server": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "arguments",
+            "inputType",
+            "server",
+            "tool"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HookToolKindWire": {
+      "enum": [
+        "function",
+        "custom",
+        "local_shell",
+        "mcp"
+      ],
+      "type": "string"
+    },
+    "NullableString": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "properties": {
+    "callId": {
+      "type": "string"
+    },
+    "cwd": {
+      "type": "string"
+    },
+    "hookEventName": {
+      "const": "PreToolUse",
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "mutating": {
+      "type": "boolean"
+    },
+    "permissionMode": {
+      "enum": [
+        "default",
+        "acceptEdits",
+        "plan",
+        "dontAsk",
+        "bypassPermissions"
+      ],
+      "type": "string"
+    },
+    "sandbox": {
+      "type": "string"
+    },
+    "sandboxPolicy": {
+      "type": "string"
+    },
+    "sessionId": {
+      "type": "string"
+    },
+    "toolInput": {
+      "$ref": "#/definitions/HookToolInputWire"
+    },
+    "toolKind": {
+      "$ref": "#/definitions/HookToolKindWire"
+    },
+    "toolName": {
+      "type": "string"
+    },
+    "transcriptPath": {
+      "$ref": "#/definitions/NullableString"
+    },
+    "turnId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "callId",
+    "cwd",
+    "hookEventName",
+    "model",
+    "mutating",
+    "permissionMode",
+    "sandbox",
+    "sandboxPolicy",
+    "sessionId",
+    "toolInput",
+    "toolKind",
+    "toolName",
+    "transcriptPath",
+    "turnId"
+  ],
+  "title": "pre-tool-use.command.input",
+  "type": "object"
+}

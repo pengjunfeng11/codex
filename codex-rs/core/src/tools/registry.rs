@@ -18,8 +18,17 @@ use codex_hooks::HookPayload;
 use codex_hooks::HookResult;
 use codex_hooks::HookToolInput;
 use codex_hooks::HookToolInputLocalShell;
+use codex_hooks::HookToolInputLocalShellWire;
+use codex_hooks::HookToolInputWire;
 use codex_hooks::HookToolKind;
+use codex_hooks::HookToolKindWire;
+use codex_hooks::PostToolUseOutcome;
+use codex_hooks::PostToolUseRequest;
+use codex_hooks::PreToolUseOutcome;
+use codex_hooks::PreToolUseRequest;
 use codex_protocol::models::ResponseInputItem;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::HookStartedEvent;
 use codex_utils_readiness::Readiness;
 use tracing::warn;
 
@@ -244,6 +253,15 @@ impl ToolRegistry {
         }
 
         let is_mutating = handler.is_mutating(&invocation).await;
+        if let Some(err) = dispatch_pre_tool_use_hook(PreToolUseHookDispatch {
+            invocation: &invocation,
+            mutating: is_mutating,
+        })
+        .await
+        {
+            return Err(err);
+        }
+
         let response_cell = tokio::sync::Mutex::new(None);
         let invocation_for_tool = invocation.clone();
 
@@ -285,6 +303,20 @@ impl ToolRegistry {
             Err(err) => (err.to_string(), false),
         };
         emit_metric_for_tool_read(&invocation, success).await;
+        let post_tool_use_error = dispatch_post_tool_use_hooks(PostToolUseHookDispatch {
+            invocation: &invocation,
+            output_preview: output_preview.clone(),
+            success,
+            executed: true,
+            duration,
+            mutating: is_mutating,
+        })
+        .await;
+
+        if let Some(err) = post_tool_use_error {
+            return Err(err);
+        }
+
         let hook_abort_error = dispatch_after_tool_use_hook(AfterToolUseHookDispatch {
             invocation: &invocation,
             output_preview,
@@ -463,6 +495,61 @@ fn hook_tool_kind(tool_input: &HookToolInput) -> HookToolKind {
     }
 }
 
+fn schema_tool_kind(tool_input: &HookToolInput) -> HookToolKindWire {
+    match hook_tool_kind(tool_input) {
+        HookToolKind::Function => HookToolKindWire::Function,
+        HookToolKind::Custom => HookToolKindWire::Custom,
+        HookToolKind::LocalShell => HookToolKindWire::LocalShell,
+        HookToolKind::Mcp => HookToolKindWire::Mcp,
+    }
+}
+
+fn schema_tool_input(tool_input: &HookToolInput) -> HookToolInputWire {
+    match tool_input {
+        HookToolInput::Function { arguments } => HookToolInputWire::Function {
+            arguments: arguments.clone(),
+        },
+        HookToolInput::Custom { input } => HookToolInputWire::Custom {
+            input: input.clone(),
+        },
+        HookToolInput::LocalShell { params } => HookToolInputWire::LocalShell {
+            params: HookToolInputLocalShellWire {
+                command: params.command.clone(),
+                workdir: params.workdir.clone(),
+                timeout_ms: params.timeout_ms,
+                sandbox_permissions: params.sandbox_permissions.map(|permissions| {
+                    match permissions {
+                        codex_protocol::models::SandboxPermissions::UseDefault => "use_default",
+                        codex_protocol::models::SandboxPermissions::RequireEscalated => {
+                            "require_escalated"
+                        }
+                        codex_protocol::models::SandboxPermissions::WithAdditionalPermissions => {
+                            "with_additional_permissions"
+                        }
+                    }
+                    .to_string()
+                }),
+                prefix_rule: params.prefix_rule.clone(),
+                justification: params.justification.clone(),
+            },
+        },
+        HookToolInput::Mcp {
+            server,
+            tool,
+            arguments,
+        } => HookToolInputWire::Mcp {
+            server: server.clone(),
+            tool: tool.clone(),
+            arguments: arguments.clone(),
+        },
+    }
+}
+
+struct PreToolUseHookDispatch<'a> {
+    invocation: &'a ToolInvocation,
+    mutating: bool,
+}
+
 struct AfterToolUseHookDispatch<'a> {
     invocation: &'a ToolInvocation,
     output_preview: String,
@@ -470,6 +557,170 @@ struct AfterToolUseHookDispatch<'a> {
     executed: bool,
     duration: Duration,
     mutating: bool,
+}
+
+struct PostToolUseHookDispatch<'a> {
+    invocation: &'a ToolInvocation,
+    output_preview: String,
+    success: bool,
+    executed: bool,
+    duration: Duration,
+    mutating: bool,
+}
+
+async fn dispatch_pre_tool_use_hook(
+    dispatch: PreToolUseHookDispatch<'_>,
+) -> Option<FunctionCallError> {
+    let PreToolUseHookDispatch {
+        invocation,
+        mutating,
+    } = dispatch;
+    let session = invocation.session.as_ref();
+    let turn = invocation.turn.as_ref();
+    let tool_input = HookToolInput::from(&invocation.payload);
+    let request = PreToolUseRequest {
+        session_id: session.conversation_id,
+        turn_id: turn.sub_id.clone(),
+        cwd: turn.cwd.clone(),
+        transcript_path: session.current_rollout_path().await,
+        model: turn.model_info.slug.clone(),
+        permission_mode: approval_policy_hook_mode(turn),
+        call_id: invocation.call_id.clone(),
+        tool_name: invocation.tool_name.clone(),
+        tool_kind: schema_tool_kind(&tool_input),
+        tool_input: schema_tool_input(&tool_input),
+        mutating,
+        sandbox: sandbox_tag(&turn.sandbox_policy, turn.windows_sandbox_level).to_string(),
+        sandbox_policy: sandbox_policy_tag(&turn.sandbox_policy).to_string(),
+    };
+
+    for run in session.hooks().preview_pre_tool_use(&request) {
+        session
+            .send_event(
+                turn,
+                EventMsg::HookStarted(HookStartedEvent {
+                    turn_id: Some(turn.sub_id.clone()),
+                    run,
+                }),
+            )
+            .await;
+    }
+
+    let outcome = session.hooks().run_pre_tool_use(request).await;
+    emit_completed_hook_events(session, turn, outcome.hook_events.clone()).await;
+    map_pre_tool_use_outcome(outcome)
+}
+
+async fn dispatch_post_tool_use_hooks(
+    dispatch: PostToolUseHookDispatch<'_>,
+) -> Option<FunctionCallError> {
+    let PostToolUseHookDispatch {
+        invocation,
+        output_preview,
+        success,
+        executed,
+        duration,
+        mutating,
+    } = dispatch;
+    let session = invocation.session.as_ref();
+    let turn = invocation.turn.as_ref();
+    let tool_input = HookToolInput::from(&invocation.payload);
+    let request = PostToolUseRequest {
+        session_id: session.conversation_id,
+        turn_id: turn.sub_id.clone(),
+        cwd: turn.cwd.clone(),
+        transcript_path: session.current_rollout_path().await,
+        model: turn.model_info.slug.clone(),
+        permission_mode: approval_policy_hook_mode(turn),
+        call_id: invocation.call_id.clone(),
+        tool_name: invocation.tool_name.clone(),
+        tool_kind: schema_tool_kind(&tool_input),
+        tool_input: schema_tool_input(&tool_input),
+        executed,
+        success,
+        duration_ms: u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
+        mutating,
+        sandbox: sandbox_tag(&turn.sandbox_policy, turn.windows_sandbox_level).to_string(),
+        sandbox_policy: sandbox_policy_tag(&turn.sandbox_policy).to_string(),
+        output_preview,
+    };
+
+    for run in session.hooks().preview_post_tool_use(&request) {
+        session
+            .send_event(
+                turn,
+                EventMsg::HookStarted(HookStartedEvent {
+                    turn_id: Some(turn.sub_id.clone()),
+                    run,
+                }),
+            )
+            .await;
+    }
+
+    let outcome = session.hooks().run_post_tool_use(request).await;
+    emit_completed_hook_events(session, turn, outcome.hook_events.clone()).await;
+    map_post_tool_use_outcome(outcome)
+}
+
+async fn emit_completed_hook_events(
+    session: &crate::codex::Session,
+    turn: &crate::codex::TurnContext,
+    hook_events: Vec<codex_protocol::protocol::HookCompletedEvent>,
+) {
+    for completed in hook_events {
+        session
+            .send_event(turn, EventMsg::HookCompleted(completed))
+            .await;
+    }
+}
+
+fn map_pre_tool_use_outcome(outcome: PreToolUseOutcome) -> Option<FunctionCallError> {
+    if outcome.should_block {
+        return Some(FunctionCallError::RespondToModel(
+            outcome
+                .block_reason
+                .unwrap_or_else(|| "pre-tool-use hook blocked the tool call".to_string()),
+        ));
+    }
+    if outcome.should_stop {
+        return Some(FunctionCallError::Fatal(
+            outcome
+                .stop_reason
+                .unwrap_or_else(|| "pre-tool-use hook stopped execution".to_string()),
+        ));
+    }
+    None
+}
+
+fn map_post_tool_use_outcome(outcome: PostToolUseOutcome) -> Option<FunctionCallError> {
+    if outcome.should_block {
+        return Some(FunctionCallError::Fatal(
+            outcome
+                .block_reason
+                .unwrap_or_else(|| "post-tool-use hook blocked further execution".to_string()),
+        ));
+    }
+    if outcome.should_stop {
+        return Some(FunctionCallError::Fatal(
+            outcome
+                .stop_reason
+                .unwrap_or_else(|| "post-tool-use hook stopped execution".to_string()),
+        ));
+    }
+    None
+}
+
+fn approval_policy_hook_mode(turn: &crate::codex::TurnContext) -> String {
+    use crate::protocol::AskForApproval;
+
+    match turn.approval_policy.value() {
+        AskForApproval::Never => "bypassPermissions",
+        AskForApproval::UnlessTrusted
+        | AskForApproval::OnFailure
+        | AskForApproval::OnRequest
+        | AskForApproval::Granular(_) => "default",
+    }
+    .to_string()
 }
 
 async fn dispatch_after_tool_use_hook(

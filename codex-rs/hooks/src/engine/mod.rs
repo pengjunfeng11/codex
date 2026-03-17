@@ -14,6 +14,10 @@ use crate::events::session_start::SessionStartOutcome;
 use crate::events::session_start::SessionStartRequest;
 use crate::events::stop::StopOutcome;
 use crate::events::stop::StopRequest;
+use crate::events::tool_use::PostToolUseOutcome;
+use crate::events::tool_use::PostToolUseRequest;
+use crate::events::tool_use::PreToolUseOutcome;
+use crate::events::tool_use::PreToolUseRequest;
 
 #[derive(Debug, Clone)]
 pub(crate) struct CommandShell {
@@ -45,6 +49,8 @@ impl ConfiguredHandler {
     fn event_name_label(&self) -> &'static str {
         match self.event_name {
             codex_protocol::protocol::HookEventName::SessionStart => "session-start",
+            codex_protocol::protocol::HookEventName::PreToolUse => "pre-tool-use",
+            codex_protocol::protocol::HookEventName::PostToolUse => "post-tool-use",
             codex_protocol::protocol::HookEventName::Stop => "stop",
         }
     }
@@ -101,6 +107,28 @@ impl ClaudeHooksEngine {
 
     pub(crate) fn preview_stop(&self, request: &StopRequest) -> Vec<HookRunSummary> {
         crate::events::stop::preview(&self.handlers, request)
+    }
+
+    pub(crate) fn preview_pre_tool_use(&self, request: &PreToolUseRequest) -> Vec<HookRunSummary> {
+        crate::events::tool_use::preview_pre(&self.handlers, request)
+    }
+
+    pub(crate) async fn run_pre_tool_use(&self, request: PreToolUseRequest) -> PreToolUseOutcome {
+        crate::events::tool_use::run_pre(&self.handlers, &self.shell, request).await
+    }
+
+    pub(crate) fn preview_post_tool_use(
+        &self,
+        request: &PostToolUseRequest,
+    ) -> Vec<HookRunSummary> {
+        crate::events::tool_use::preview_post(&self.handlers, request)
+    }
+
+    pub(crate) async fn run_post_tool_use(
+        &self,
+        request: PostToolUseRequest,
+    ) -> PostToolUseOutcome {
+        crate::events::tool_use::run_post(&self.handlers, &self.shell, request).await
     }
 
     pub(crate) async fn run_stop(&self, request: StopRequest) -> StopOutcome {

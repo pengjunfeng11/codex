@@ -20,10 +20,19 @@ pub(crate) struct StopOutput {
     pub invalid_block_reason: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ToolUseOutput {
+    pub universal: UniversalOutput,
+    pub should_block: bool,
+    pub reason: Option<String>,
+}
+
 use crate::schema::HookUniversalOutputWire;
 use crate::schema::SessionStartCommandOutputWire;
 use crate::schema::StopCommandOutputWire;
 use crate::schema::StopDecisionWire;
+use crate::schema::ToolUseCommandOutputWire;
+use crate::schema::ToolUseDecisionWire;
 
 pub(crate) fn parse_session_start(stdout: &str) -> Option<SessionStartOutput> {
     let wire: SessionStartCommandOutputWire = parse_json(stdout)?;
@@ -53,6 +62,15 @@ pub(crate) fn parse_stop(stdout: &str) -> Option<StopOutput> {
         should_block: should_block && invalid_block_reason.is_none(),
         reason: wire.reason,
         invalid_block_reason,
+    })
+}
+
+pub(crate) fn parse_tool_use(stdout: &str) -> Option<ToolUseOutput> {
+    let wire: ToolUseCommandOutputWire = parse_json(stdout)?;
+    Some(ToolUseOutput {
+        universal: UniversalOutput::from(wire.universal),
+        should_block: matches!(wire.decision, Some(ToolUseDecisionWire::Block)),
+        reason: wire.reason,
     })
 }
 
