@@ -36,6 +36,7 @@ pub(crate) fn collect_auth_env_telemetry(
         openai_api_key_env_present: env_var_present(OPENAI_API_KEY_ENV_VAR),
         codex_api_key_env_present: env_var_present(CODEX_API_KEY_ENV_VAR),
         codex_api_key_env_enabled,
+        // Custom provider `env_key` is arbitrary config text, so emit only a safe bucket.
         provider_env_key_name: provider.env_key.as_ref().map(|_| "configured".to_string()),
         provider_env_key_present: provider.env_key.as_deref().map(env_var_present),
         refresh_token_url_override_present: env_var_present(REFRESH_TOKEN_URL_OVERRIDE_ENV_VAR),
