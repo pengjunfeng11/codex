@@ -66,6 +66,8 @@ mod cli_stream;
 mod client;
 mod client_websockets;
 mod codex_delegate;
+#[cfg(not(target_os = "windows"))]
+mod codex_hooks;
 mod collaboration_instructions;
 mod compact;
 mod compact_remote;

@@ -80,6 +80,30 @@ pub(crate) fn discover_handlers(config_layer_stack: Option<&ConfigLayerStack>) -
             );
         }
 
+        for group in parsed.hooks.pre_tool_use {
+            append_group_handlers(
+                &mut handlers,
+                &mut warnings,
+                &mut display_order,
+                source_path.as_path(),
+                codex_protocol::protocol::HookEventName::PreToolUse,
+                group.matcher.as_deref(),
+                group.hooks,
+            );
+        }
+
+        for group in parsed.hooks.post_tool_use {
+            append_group_handlers(
+                &mut handlers,
+                &mut warnings,
+                &mut display_order,
+                source_path.as_path(),
+                codex_protocol::protocol::HookEventName::PostToolUse,
+                group.matcher.as_deref(),
+                group.hooks,
+            );
+        }
+
         for group in parsed.hooks.stop {
             append_group_handlers(
                 &mut handlers,

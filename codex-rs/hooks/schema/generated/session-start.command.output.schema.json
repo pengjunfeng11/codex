@@ -5,6 +5,8 @@
     "HookEventNameWire": {
       "enum": [
         "SessionStart",
+        "PreToolUse",
+        "PostToolUse",
         "Stop"
       ],
       "type": "string"

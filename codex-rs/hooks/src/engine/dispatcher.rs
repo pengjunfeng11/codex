@@ -24,13 +24,15 @@ pub(crate) struct ParsedHandler<T> {
 pub(crate) fn select_handlers(
     handlers: &[ConfiguredHandler],
     event_name: HookEventName,
-    session_start_source: Option<&str>,
+    matcher_value: Option<&str>,
 ) -> Vec<ConfiguredHandler> {
     handlers
         .iter()
         .filter(|handler| handler.event_name == event_name)
         .filter(|handler| match event_name {
-            HookEventName::SessionStart => match (&handler.matcher, session_start_source) {
+            HookEventName::SessionStart
+            | HookEventName::PreToolUse
+            | HookEventName::PostToolUse => match (&handler.matcher, matcher_value) {
                 (Some(matcher), Some(source)) => regex::Regex::new(matcher)
                     .map(|regex| regex.is_match(source))
                     .unwrap_or(false),
@@ -109,6 +111,7 @@ pub(crate) fn completed_summary(
 fn scope_for_event(event_name: HookEventName) -> HookScope {
     match event_name {
         HookEventName::SessionStart => HookScope::Thread,
+        HookEventName::PreToolUse | HookEventName::PostToolUse => HookScope::Turn,
         HookEventName::Stop => HookScope::Turn,
     }
 }
